@@ -1,10 +1,11 @@
 #====================================== Phase I
 import pandas as pd
 import dash as dash
-from dash import dcc, html, dash_table
+from dash import dcc, html
 import dash_bootstrap_components as dbc
 from dash.dependencies import Input, Output
 import plotly.express as px
+import plotly.graph_objects as go
 import backend
 
 # seaborn look for every plotly figure, like the Sep 24 class code
@@ -18,7 +19,12 @@ f1_df = backend.load_laps()
 season_list = sorted(f1_df['season'].unique().tolist())
 race_list = sorted(f1_df['race'].unique().tolist())
 driver_list = sorted(f1_df['driver'].unique().tolist())
-num_features = ['lap_time', 'speed', 'tire_life', 'track_temp', 'air_temp']
+# features from the proposal
+# numerical: lap time, speed trap speed, tire life, track temp, air temp, sector times
+# categorical: driver, tire compound, event, session, team
+num_features = ['lap_time', 'speed', 'tire_life', 'track_temp', 'air_temp',
+                'sector1', 'sector2', 'sector3']
+cat_features = ['driver', 'tires', 'race', 'session', 'team']
 
 
 def slice_laps(season_pick, race_pick, driver_pick):
@@ -32,6 +38,9 @@ def slice_laps(season_pick, race_pick, driver_pick):
 my_app = dash.Dash('F1 Dashboard',
                    external_stylesheets=[dbc.themes.BOOTSTRAP],
                    suppress_callback_exceptions=True)
+
+# gunicorn uses this to run the app inside Docker on Google Cloud
+server = my_app.server
 
 #====================================== Phase III
 my_app.layout = dbc.Container([
@@ -68,6 +77,7 @@ my_app.layout = dbc.Container([
                  dcc.Tab(label='Tires', value='tires'),
                  dcc.Tab(label='Numerical Explorer', value='explorer'),
                  dcc.Tab(label='Analytics', value='analytics'),
+                 dcc.Tab(label='Race Replay', value='replay'),
              ]),
     html.Div(id='layout', className='mt-3'),
 
@@ -88,7 +98,8 @@ overview_layout = html.Div([
                     dbc.RadioItems(id='stat_group',
                                    options=[{'label': 'Driver', 'value': 'driver'},
                                             {'label': 'Team', 'value': 'team'},
-                                            {'label': 'Tire', 'value': 'tires'}],
+                                            {'label': 'Tire', 'value': 'tires'},
+                                            {'label': 'Session', 'value': 'session'}],
                                    value='driver', inline=True),
                     html.Br(),
                     html.Div(id='stats_table'),
@@ -109,6 +120,12 @@ laps_layout = html.Div([
 ])
 
 consistency_layout = html.Div([
+    dbc.Label('Group lap time by'),
+    dbc.RadioItems(id='box_group',
+                   options=[{'label': 'Driver', 'value': 'driver'},
+                            {'label': 'Tire compound', 'value': 'tires'},
+                            {'label': 'Team', 'value': 'team'}],
+                   value='driver', inline=True),
     dcc.Graph(id='box_graph'),
 ])
 
@@ -145,6 +162,11 @@ explorer_layout = html.Div([
     dcc.Graph(id='explore_graph'),
 ])
 
+replay_layout = html.Div([
+    html.P('Press play to watch the cars go around the track'),
+    dcc.Graph(id='replay_graph', style={'height': '700px'}),
+])
+
 analytics_layout = html.Div([
     dbc.RadioItems(id='analytics_view',
                    options=[{'label': 'PCA', 'value': 'PCA'},
@@ -174,6 +196,8 @@ def update_layout(value):
         return explorer_layout
     elif value == 'analytics':
         return analytics_layout
+    elif value == 'replay':
+        return replay_layout
 
 
 filter_inputs = [Input('pick_season', 'value'),
@@ -205,8 +229,7 @@ def show_stats(season_pick, race_pick, driver_pick, group_col):
     df_slice = slice_laps(season_pick, race_pick, driver_pick)
     stat_df = df_slice.groupby(group_col)['lap_time'].agg(['count', 'mean', 'median', 'std']).round(3)
     stat_df.reset_index(inplace=True)
-    return dash_table.DataTable(data=stat_df.to_dict('records'),
-                                columns=[{'name': c, 'id': c} for c in stat_df.columns])
+    return dbc.Table.from_dataframe(stat_df, striped=True, bordered=True, hover=True)
 
 
 @my_app.callback(Output('corr_graph', 'figure'), filter_inputs)
@@ -225,16 +248,25 @@ def show_corr(season_pick, race_pick, driver_pick):
 
 def show_laps(season_pick, race_pick, driver_pick):
     df_slice = slice_laps(season_pick, race_pick, driver_pick)
-    return px.line(df_slice, x='lap', y='lap_time', color='driver', title='Lap times through the race')
+    race_laps = df_slice[df_slice['session'] == 'Race']
+    fig_laps = px.line(race_laps, x='lap', y='lap_time', color='driver',
+                       hover_data=['tires', 'tire_life'],
+                       title='Lap times through the race')
+    # custom tooltip, Lecture 6 Plotly
+    fig_laps.update_traces(hovertemplate='Lap %{x}<br>Time %{y:.3f} s<extra></extra>')
+    fig_laps.update_layout(xaxis_title='Lap', yaxis_title='Lap time (s)')
+    return fig_laps
 
 #================================
 # callback for Consistency
 #================================
-@my_app.callback(Output('box_graph', 'figure'), filter_inputs)
+@my_app.callback(Output('box_graph', 'figure'),
+                 filter_inputs + [Input('box_group', 'value')])
 
-def show_box(season_pick, race_pick, driver_pick):
+def show_box(season_pick, race_pick, driver_pick, box_col):
     df_slice = slice_laps(season_pick, race_pick, driver_pick)
-    return px.box(df_slice, x='driver', y='lap_time', title='How consistent is each driver')
+    return px.box(df_slice, x=box_col, y='lap_time', color=box_col,
+                  title=f'Lap time by {box_col}')
 
 #================================
 # callback for Tires
@@ -244,14 +276,18 @@ def show_box(season_pick, race_pick, driver_pick):
 
 def show_tires(season_pick, race_pick, driver_pick, value):
     df_slice = slice_laps(season_pick, race_pick, driver_pick)
-    tire_df = df_slice['tires'].value_counts().reset_index()
-    tire_df.columns = ['tire', 'laps']
-
     if value == 'Bar':
-        fig_bar = px.bar(tire_df, x='tire', y='laps', color='tire', title='Laps on each tire')
+        # laps for each tire compound per team
+        team_tire_df = df_slice.groupby(['team', 'tires']).size().reset_index(name='laps')
+        fig_bar = px.bar(team_tire_df, x='team', y='laps', color='tires', barmode='group',
+                         title='Laps on each tire compound per team')
         fig_bar.update_layout(xaxis={'categoryorder': 'total descending'})
         return fig_bar
-    return px.pie(tire_df, names='tire', values='laps', title='Tire split')
+
+    # share of laps on each tire compound
+    tire_df = df_slice['tires'].value_counts().reset_index()
+    tire_df.columns = ['tire', 'laps']
+    return px.pie(tire_df, names='tire', values='laps', title='Share of laps on each tire compound')
 
 #================================
 # callback for Numerical Explorer
@@ -269,7 +305,11 @@ def show_explorer(season_pick, race_pick, driver_pick, y_feat, plot_type, x_feat
         return px.histogram(df_slice, x=y_feat, nbins=bins, title=f'Distribution of {y_feat}')
     if plot_type == 'Box':
         return px.box(df_slice, x='driver', y=y_feat, title=f'{y_feat} by driver')
-    return px.scatter(df_slice, x=x_feat, y=y_feat, color='tires', title=f'{y_feat} vs {x_feat}')
+    # color by track temp to show how it affects pace
+    dot_color = 'track_temp' if 'track_temp' not in (x_feat, y_feat) else 'tires'
+    return px.scatter(df_slice, x=x_feat, y=y_feat, color=dot_color,
+                      hover_data=['driver', 'lap', 'tires'],
+                      title=f'{y_feat} vs {x_feat}')
 
 #================================
 # callback for Analytics (clf_out from backend.py)
@@ -305,6 +345,38 @@ def show_analytics(value):
     return [html.H4(f"Tire compound classifier accuracy: {clf_out['accuracy']:.1%}"),
             dcc.Graph(figure=fig_cm),
             dcc.Graph(figure=fig_imp)]
+
+
+#================================
+# callback for Race Replay (animation_frame, Sep 24 and Sep 29 class code)
+#================================
+@my_app.callback(Output('replay_graph', 'figure'), filter_inputs)
+
+def show_replay(season_pick, race_pick, driver_pick):
+    track_xy, car_pos = backend.get_positions(season_pick, race_pick)
+    if driver_pick:
+        car_pos = car_pos[car_pos['driver'].isin(driver_pick)]
+
+    pad = 0.1
+    fig_replay = px.scatter(car_pos, x='x', y='y', color='driver',
+                            animation_frame='frame',
+                            animation_group='driver',
+                            text='driver',
+                            range_x=[track_xy['x'].min() - pad, track_xy['x'].max() + pad],
+                            range_y=[track_xy['y'].min() - pad, track_xy['y'].max() + pad],
+                            title=f'{race_pick} {season_pick} race replay')
+    fig_replay.update_traces(marker=dict(size=16), textposition='top center')
+
+    # track outline stays fixed while the cars move
+    fig_replay.add_trace(go.Scatter(x=track_xy['x'], y=track_xy['y'], mode='lines',
+                                    line=dict(color='gray', width=8),
+                                    hoverinfo='skip', showlegend=False))
+
+    fig_replay.update_layout(xaxis_visible=False, yaxis_visible=False,
+                             yaxis_scaleanchor='x')
+    fig_replay.layout.updatemenus[0].buttons[0].args[1]['frame']['duration'] = 80
+    fig_replay.layout.updatemenus[0].buttons[0].args[1]['transition']['duration'] = 0
+    return fig_replay
 
 
 #====================================== Phase V

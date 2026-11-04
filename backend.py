@@ -18,35 +18,51 @@ year_list = [2024, 2025]
 
 #================================
 # Lap level data, one row per lap
-# Columns needed: season, race, driver, team, lap, lap_time,
-# speed, tires, tire_life, track_temp, air_temp
+# Numerical: lap_time, speed, tire_life, track_temp, air_temp,
+#            sector1, sector2, sector3 (all times in seconds)
+# Categorical: driver, tires, race (event), session, team
+# Also: season, lap
 #================================
+session_types = ['Practice 1', 'Qualifying', 'Race']
+
+
 def load_laps():
     lap_rows = []
     for yr in year_list:
         for gp in gp_names:
-            for code in driver_codes:
-                compound_now = np.random.choice(compounds)
-                stint_age = 0
-                for lap_no in range(1, 21):
-                    # pit stop halfway through
-                    if lap_no == 11:
-                        compound_now = np.random.choice(compounds)
-                        stint_age = 0
-                    stint_age += 1
-                    lap_rows.append({
-                        'season': yr,
-                        'race': gp,
-                        'driver': code,
-                        'team': team_map[code],
-                        'lap': lap_no,
-                        'lap_time': round(np.random.uniform(92, 94) + stint_age * 0.05, 3),
-                        'speed': round(np.random.uniform(300, 330), 1),
-                        'tires': compound_now,
-                        'tire_life': stint_age,
-                        'track_temp': round(np.random.uniform(25, 45), 1),
-                        'air_temp': round(np.random.uniform(18, 32), 1),
-                    })
+            base_track = np.random.uniform(28, 42)
+            base_air = np.random.uniform(18, 30)
+            for sess in session_types:
+                for code in driver_codes:
+                    compound_now = np.random.choice(compounds)
+                    stint_age = 0
+                    for lap_no in range(1, 21):
+                        # pit stop halfway through
+                        if lap_no == 11:
+                            compound_now = np.random.choice(compounds)
+                            stint_age = 0
+                        stint_age += 1
+                        track_now = base_track + np.random.normal(0, 1.5)
+                        s1 = np.random.uniform(29.5, 30.5) + stint_age * 0.015
+                        s2 = np.random.uniform(39.5, 40.5) + stint_age * 0.02 + (track_now - 35) * 0.01
+                        s3 = np.random.uniform(22.5, 23.5) + stint_age * 0.015
+                        lap_rows.append({
+                            'season': yr,
+                            'race': gp,
+                            'session': sess,
+                            'driver': code,
+                            'team': team_map[code],
+                            'lap': lap_no,
+                            'lap_time': round(s1 + s2 + s3, 3),
+                            'sector1': round(s1, 3),
+                            'sector2': round(s2, 3),
+                            'sector3': round(s3, 3),
+                            'speed': round(np.random.uniform(300, 330), 1),
+                            'tires': compound_now,
+                            'tire_life': stint_age,
+                            'track_temp': round(track_now, 1),
+                            'air_temp': round(base_air + np.random.normal(0, 1), 1),
+                        })
     return pd.DataFrame(lap_rows)
 
 
@@ -108,7 +124,35 @@ def get_classification():
     cm_df = pd.DataFrame([[80, 12, 8], [10, 75, 15], [5, 14, 81]],
                          index=compounds, columns=compounds)
     imp_df = pd.DataFrame({
-        'feature': ['tire_life', 'speed', 'lap_time', 'track_temp', 'air_temp'],
-        'importance': [0.35, 0.25, 0.2, 0.12, 0.08],
+        'feature': ['tire_life', 'speed', 'sector2', 'lap_time', 'track_temp', 'air_temp'],
+        'importance': [0.30, 0.22, 0.18, 0.14, 0.10, 0.06],
     })
     return {'accuracy': 0.787, 'confusion': cm_df, 'importance': imp_df}
+
+
+#================================
+# Car positions for the race replay
+# Returns (track_xy, car_pos)
+#   track_xy: DataFrame with x, y tracing one lap of the circuit
+#   car_pos: DataFrame with frame, driver, x, y (one row per car per frame)
+# Real version: FastF1 telemetry X and Y, sampled at even time steps
+#================================
+def get_positions(season_pick, race_pick):
+    angle = np.linspace(0, 2 * np.pi, 400)
+    radius = 1 + 0.3 * np.sin(3 * angle) + 0.15 * np.cos(5 * angle)
+    track_xy = pd.DataFrame({'x': radius * np.cos(angle),
+                             'y': 0.6 * radius * np.sin(angle)})
+
+    n_frames = 120
+    pos_rows = []
+    for idx, code in enumerate(driver_codes):
+        pace = 1 + 0.03 * idx          # each car a little different speed
+        start = -0.04 * idx            # staggered grid
+        for frame_no in range(n_frames):
+            progress = (start + pace * frame_no / n_frames) % 1
+            point = int(progress * (len(track_xy) - 1))
+            pos_rows.append({'frame': frame_no,
+                             'driver': code,
+                             'x': track_xy['x'].iloc[point],
+                             'y': track_xy['y'].iloc[point]})
+    return track_xy, pd.DataFrame(pos_rows)
