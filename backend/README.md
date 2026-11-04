@@ -1,0 +1,99 @@
+# Backend: data pipeline
+
+Builds one lap-level table (`data/processed/laps.parquet`) from the
+[OpenF1](https://openf1.org) API for the 2023–2026 seasons: practice,
+qualifying, sprint, race and pre-season testing sessions.
+
+> **Why OpenF1 and not FastF1?** FastF1 reads F1's livetiming server, which now
+> returns HTTP 401 unless you sign in with a paid F1TV account. OpenF1 serves the
+> same timing feed (laps, sectors, speed traps, stints, weather, car telemetry)
+> for free from 2023 onward. Pre-season testing ("Day 1/2/3") is included, so
+> it also covers the Kaggle testing-day data.
+
+## Setup
+
+```bash
+uv venv --python 3.11 .venv && uv pip install -r requirements.txt
+# or: python -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+FastF1 pins `pandas<3`, so this needs its own environment.
+
+## Build
+
+```bash
+python -m backend.build                                # everything, laps only (~1 h first run)
+python -m backend.build --seasons 2025 --session-types Race Qualifying
+python -m backend.build --telemetry Race               # + per-lap car telemetry (slow, see below)
+```
+
+* Raw responses are cached as gzip JSON in `data/cache/`. Re-runs only download
+  new sessions, and an interrupted build resumes where it stopped.
+* OpenF1's free tier allows about 30 requests per minute. Each session needs 4
+  requests, and the client spaces requests 2.1 s apart and backs off on HTTP 429.
+* Telemetry costs one ~5 MB request per driver per session (~10 s each, about
+  20 per session). Raw samples are not kept; per-lap aggregates are cached in
+  `data/telemetry/`.
+* Output: `laps.parquet`, `sessions.parquet`, and `build_report.json` (row
+  counts, missingness, and how many laps each cleaning rule removed).
+
+## Use from the app
+
+```python
+from backend.data import load_laps, load_sessions
+laps = load_laps()                 # every lap
+pace = load_laps(clean_only=True)  # representative laps only (is_clean)
+```
+
+## Columns in `laps.parquet`
+
+| Column | Type | Notes |
+|---|---|---|
+| `season`, `event_name`, `circuit`, `country` | int / category | `event_name` e.g. "Bahrain Grand Prix", "Pre-Season Testing" |
+| `session_type` | category | "Practice 1..3", "Qualifying", "Sprint Qualifying", "Sprint", "Race", "Day 1..3" |
+| `session_category`, `is_testing` | category / bool | OpenF1 "Practice" / "Qualifying" / "Race" |
+| `session_key`, `meeting_key` | int | OpenF1 ids (join keys) |
+| `driver`, `driver_number`, `driver_name`, `team`, `team_colour` | | `driver` = three-letter code (VER) |
+| `lap_number`, `date_start` | int16 / UTC datetime | |
+| `lap_duration` | float (s) | target variable; NaN if missing or outside 30–300 s |
+| `lap_time` | string | "1:31.245" |
+| `sector_1..3` | float (s) | |
+| `speed_i1`, `speed_i2`, `speed_trap` | float (km/h) | `speed_i1` is ~15–25% null in the source feed |
+| `compound`, `compound_hardness` | category / Int8 | SOFT/MEDIUM/HARD/INTERMEDIATE/WET; hardness 1–3 (dry only) |
+| `stint_number`, `stint_lap`, `tyre_age` | Int16 | `tyre_age` counts laps on the set, including laps run before this stint |
+| `air_temperature`, `track_temperature`, `humidity`, `pressure`, `wind_speed`, `wind_direction`, `rainfall` | | nearest weather sample to lap start |
+| `is_pit_out_lap`, `is_pit_in_lap` | bool | |
+| `is_quicklap` | bool | ≤107% of the session's fastest lap (FastF1 `pick_quicklaps` rule) |
+| `sectors_consistent` | bool | sector sum within 0.5 s of lap time |
+| `is_clean` | bool | has time, quick lap, not pit in/out, sectors consistent |
+| `gap_to_session_best`, `gap_to_personal_best`, `pct_off_session_best` | float | pace normalised across circuits |
+| `tyre_stress` | Int32 | `tyre_age × compound_hardness` |
+| `degradation_slope` | float (s/lap) | per-stint OLS of lap time on tyre age (clean laps, ≥5 laps); includes the fuel-burn effect in races |
+
+With `--telemetry`, these are added (NaN unless `tel_valid`):
+`tel_valid`, `tel_missing_frac`, `lap_distance_m`, `avg_speed`, `top_speed`,
+`min_speed`, `corner_min_speed`, `n_corners`, `pct_full_throttle`, `pct_braking`,
+`pct_drs_open`, `gear_shifts`, `avg_rpm`, `max_rpm`, `max_accel_g`, `max_decel_g`.
+
+Telemetry cleaning: impossible values (speed > 380, rpm > 15 500, gear > 8) are
+nulled. Single-sample speed spikes, where acceleration exceeds 250 km/h/s into a
+sample and back out of it, are removed as sensor glitches. Gaps are filled by
+interpolating speed over time, integrating it to distance, then interpolating the
+other channels over distance. Laps missing more than 5% of their data are marked
+`tel_valid = False`.
+
+## Modules
+
+| File | Role |
+|---|---|
+| `openf1.py` | HTTP client: cache, throttle, retry |
+| `ingest.py` | session discovery and raw download |
+| `clean.py` | joins (drivers, stints, weather), typing, outlier nulling, validity flags |
+| `features.py` | pace gaps, tyre stress, degradation slope |
+| `telemetry.py` | car_data → per-lap aggregates |
+| `build.py` | CLI that runs the above and writes `data/processed/` |
+| `data.py` | cached loaders for the app |
+
+Encoding and scaling (one-hot, target encoding, standard scaling) are not done
+here. They belong inside the modelling pipelines, fitted on training folds only,
+so that test data doesn't leak into them.
