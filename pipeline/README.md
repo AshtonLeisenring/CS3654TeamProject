@@ -17,7 +17,7 @@ uv venv --python 3.11 .venv && uv pip install -r requirements.txt
 # or: python -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
-FastF1 pins `pandas<3`, so this needs its own environment.
+The same environment runs the dashboard (`python main.py`).
 
 ## Build
 

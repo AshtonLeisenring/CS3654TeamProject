@@ -3,7 +3,7 @@ import pandas as pd
 import dash as dash
 from dash import dcc, html
 import dash_bootstrap_components as dbc
-from dash.dependencies import Input, Output
+from dash.dependencies import Input, Output, State
 import plotly.express as px
 import plotly.graph_objects as go
 import backend
@@ -12,13 +12,10 @@ import backend
 px.defaults.template = 'seaborn'
 
 #================================
-# Load df_slice from backend.py
-# Nakul swaps in the real pipeline there
+# Load lap data from backend.py (real OpenF1 data via pipeline/)
 #================================
 f1_df = backend.load_laps()
 season_list = sorted(f1_df['season'].unique().tolist())
-race_list = sorted(f1_df['race'].unique().tolist())
-driver_list = sorted(f1_df['driver'].unique().tolist())
 # features from the proposal
 # numerical: lap time, speed trap speed, tire life, track temp, air temp, sector times
 # categorical: driver, tire compound, event, session, team
@@ -26,12 +23,67 @@ num_features = ['lap_time', 'speed', 'tire_life', 'track_temp', 'air_temp',
                 'sector1', 'sector2', 'sector3']
 cat_features = ['driver', 'tires', 'race', 'session', 'team']
 
+ALL_SESSIONS = 'All sessions'
 
-def slice_laps(season_pick, race_pick, driver_pick):
-    df_slice = f1_df[(f1_df['season'] == season_pick) & (f1_df['race'] == race_pick)]
+# first lap start of every session, used to list races and sessions in calendar order
+session_dates = f1_df.groupby(['season', 'race', 'session'])['date'].min().reset_index()
+
+
+def races_in(season_pick):
+    season_dates = session_dates[session_dates['season'] == season_pick]
+    return season_dates.groupby('race')['date'].min().sort_values().index.tolist()
+
+
+def sessions_in(season_pick, race_pick):
+    event_dates = session_dates[(session_dates['season'] == season_pick) &
+                                (session_dates['race'] == race_pick)]
+    return event_dates.sort_values('date')['session'].tolist()
+
+
+def default_race(season_pick, race_options):
+    # first Grand Prix of the season (skip pre-season testing, which has no race)
+    for race_name in race_options:
+        if 'Race' in sessions_in(season_pick, race_name):
+            return race_name
+    return race_options[0]
+
+
+def default_session(session_options):
+    return 'Race' if 'Race' in session_options else ALL_SESSIONS
+
+
+def slice_laps(season_pick, race_pick, session_pick, driver_pick, clean_only=False):
+    """Laps for the filter bar. clean_only keeps representative laps (no pit,
+    safety car or outlier laps), which is what the pace charts should use."""
+    row_mask = (f1_df['season'] == season_pick) & (f1_df['race'] == race_pick)
+    if session_pick and session_pick != ALL_SESSIONS:
+        row_mask &= f1_df['session'] == session_pick
+    if clean_only:
+        row_mask &= f1_df['is_clean']
+    df_slice = f1_df[row_mask]
     if driver_pick:
         df_slice = df_slice[df_slice['driver'].isin(driver_pick)]
     return df_slice
+
+
+def drivers_in(season_pick, race_pick, session_pick):
+    return sorted(slice_laps(season_pick, race_pick, session_pick, None)['driver'].dropna().unique())
+
+
+def empty_fig(message):
+    fig = go.Figure()
+    fig.update_layout(xaxis_visible=False, yaxis_visible=False,
+                      annotations=[dict(text=message, showarrow=False, font=dict(size=16))])
+    return fig
+
+
+# starting values for the filter bar
+start_season = season_list[-1]
+start_races = races_in(start_season)
+start_race = default_race(start_season, start_races)
+start_sessions = sessions_in(start_season, start_race)
+start_session = default_session(start_sessions)
+start_drivers = drivers_in(start_season, start_race, start_session)
 
 
 #====================================== Phase II
@@ -55,16 +107,21 @@ my_app.layout = dbc.Container([
             dbc.Row([
                 dbc.Col([
                     dbc.Label('Season'),
-                    dcc.Dropdown(id='pick_season', options=season_list, value=season_list[-1], clearable=False),
-                ], width=3),
+                    dcc.Dropdown(id='pick_season', options=season_list, value=start_season, clearable=False),
+                ], width=2),
                 dbc.Col([
                     dbc.Label('Race'),
-                    dcc.Dropdown(id='pick_race', options=race_list, value=race_list[0], clearable=False),
+                    dcc.Dropdown(id='pick_race', options=start_races, value=start_race, clearable=False),
                 ], width=3),
                 dbc.Col([
+                    dbc.Label('Session'),
+                    dcc.Dropdown(id='pick_session', options=[ALL_SESSIONS] + start_sessions,
+                                 value=start_session, clearable=False),
+                ], width=2),
+                dbc.Col([
                     dbc.Label('Drivers'),
-                    dcc.Dropdown(id='pick_drivers', options=driver_list, value=driver_list, multi=True),
-                ], width=6),
+                    dcc.Dropdown(id='pick_drivers', options=start_drivers, value=start_drivers, multi=True),
+                ], width=5),
             ]),
         ]),
     ], className='mb-4'),
@@ -200,8 +257,46 @@ def update_layout(value):
         return replay_layout
 
 
+#================================
+# Linked filters: season -> race -> session -> drivers
+# Keep the current pick when it is still valid, otherwise fall back to a default
+#================================
+@my_app.callback([Output('pick_race', 'options'), Output('pick_race', 'value')],
+                 [Input('pick_season', 'value')],
+                 [State('pick_race', 'value')])
+
+def update_races(season_pick, race_now):
+    race_options = races_in(season_pick)
+    race_value = race_now if race_now in race_options else default_race(season_pick, race_options)
+    return race_options, race_value
+
+
+@my_app.callback([Output('pick_session', 'options'), Output('pick_session', 'value')],
+                 [Input('pick_season', 'value'), Input('pick_race', 'value')],
+                 [State('pick_session', 'value')])
+
+def update_sessions(season_pick, race_pick, session_now):
+    session_options = sessions_in(season_pick, race_pick)
+    if session_now in session_options or session_now == ALL_SESSIONS:
+        session_value = session_now
+    else:
+        session_value = default_session(session_options)
+    return [ALL_SESSIONS] + session_options, session_value
+
+
+@my_app.callback([Output('pick_drivers', 'options'), Output('pick_drivers', 'value')],
+                 [Input('pick_season', 'value'), Input('pick_race', 'value'), Input('pick_session', 'value')],
+                 [State('pick_drivers', 'value')])
+
+def update_drivers(season_pick, race_pick, session_pick, drivers_now):
+    driver_options = drivers_in(season_pick, race_pick, session_pick)
+    kept_drivers = [code for code in (drivers_now or []) if code in driver_options]
+    return driver_options, kept_drivers or driver_options
+
+
 filter_inputs = [Input('pick_season', 'value'),
            Input('pick_race', 'value'),
+           Input('pick_session', 'value'),
            Input('pick_drivers', 'value')]
 
 #====================================== Phase IV
@@ -210,13 +305,14 @@ filter_inputs = [Input('pick_season', 'value'),
 #================================
 @my_app.callback(Output('summary', 'children'), filter_inputs)
 
-def show_summary(season_pick, race_pick, driver_pick):
-    df_slice = slice_laps(season_pick, race_pick, driver_pick)
-    card_vals = [('Total laps', len(f1_df)),
+def show_summary(season_pick, race_pick, session_pick, driver_pick):
+    df_slice = slice_laps(season_pick, race_pick, session_pick, driver_pick)
+    card_vals = [('Total laps', f'{len(f1_df):,}'),
                ('Races', f1_df['race'].nunique()),
                ('Drivers', f1_df['driver'].nunique()),
                ('Seasons', f1_df['season'].nunique()),
-               ('Laps in filter', len(df_slice))]
+               ('Laps in filter', f'{len(df_slice):,}'),
+               ('Clean laps in filter', f"{int(df_slice['is_clean'].sum()):,}")]
     card_list = [dbc.Col(dbc.Card(dbc.CardBody([html.H6(label_txt), html.H3(f'{label_num}')]),
                               className='text-center')) for label_txt, label_num in card_vals]
     return dbc.Row(card_list)
@@ -225,8 +321,10 @@ def show_summary(season_pick, race_pick, driver_pick):
 @my_app.callback(Output('stats_table', 'children'),
                  filter_inputs + [Input('stat_group', 'value')])
 
-def show_stats(season_pick, race_pick, driver_pick, group_col):
-    df_slice = slice_laps(season_pick, race_pick, driver_pick)
+def show_stats(season_pick, race_pick, session_pick, driver_pick, group_col):
+    df_slice = slice_laps(season_pick, race_pick, session_pick, driver_pick, clean_only=True)
+    if df_slice.empty:
+        return html.P('No clean laps for this filter.')
     stat_df = df_slice.groupby(group_col)['lap_time'].agg(['count', 'mean', 'median', 'std']).round(3)
     stat_df.reset_index(inplace=True)
     return dbc.Table.from_dataframe(stat_df, striped=True, bordered=True, hover=True)
@@ -234,10 +332,12 @@ def show_stats(season_pick, race_pick, driver_pick, group_col):
 
 @my_app.callback(Output('corr_graph', 'figure'), filter_inputs)
 
-def show_corr(season_pick, race_pick, driver_pick):
-    df_slice = slice_laps(season_pick, race_pick, driver_pick)
-    # drop columns that never change, correlation is undefined for them
-    keep_cols = [c for c in num_features if df_slice[c].std() > 0]
+def show_corr(season_pick, race_pick, session_pick, driver_pick):
+    df_slice = slice_laps(season_pick, race_pick, session_pick, driver_pick, clean_only=True)
+    # drop columns that never change or are mostly empty, correlation is undefined for them
+    keep_cols = [c for c in num_features if df_slice[c].count() > 2 and df_slice[c].std() > 0]
+    if len(keep_cols) < 2:
+        return empty_fig('Not enough clean laps for a correlation matrix')
     corr_df = df_slice[keep_cols].corr().round(2)
     return px.imshow(corr_df, text_auto=True, color_continuous_scale='RdBu_r', zmin=-1, zmax=1)
 
@@ -246,12 +346,16 @@ def show_corr(season_pick, race_pick, driver_pick):
 #================================
 @my_app.callback(Output('lap_graph', 'figure'), filter_inputs)
 
-def show_laps(season_pick, race_pick, driver_pick):
-    df_slice = slice_laps(season_pick, race_pick, driver_pick)
-    race_laps = df_slice[df_slice['session'] == 'Race']
+def show_laps(season_pick, race_pick, session_pick, driver_pick):
+    # lap-by-lap lines only make sense inside one session; default to the race
+    one_session = session_pick if session_pick != ALL_SESSIONS else 'Race'
+    race_laps = slice_laps(season_pick, race_pick, one_session, driver_pick, clean_only=True)
+    if race_laps.empty:
+        return empty_fig(f'No clean {one_session} laps for this filter')
+    race_laps = race_laps.sort_values(['driver', 'lap'])
     fig_laps = px.line(race_laps, x='lap', y='lap_time', color='driver',
                        hover_data=['tires', 'tire_life'],
-                       title='Lap times through the race')
+                       title=f'Lap times: {race_pick} {season_pick}, {one_session} (clean laps)')
     # custom tooltip, Lecture 6 Plotly
     fig_laps.update_traces(hovertemplate='Lap %{x}<br>Time %{y:.3f} s<extra></extra>')
     fig_laps.update_layout(xaxis_title='Lap', yaxis_title='Lap time (s)')
@@ -263,10 +367,12 @@ def show_laps(season_pick, race_pick, driver_pick):
 @my_app.callback(Output('box_graph', 'figure'),
                  filter_inputs + [Input('box_group', 'value')])
 
-def show_box(season_pick, race_pick, driver_pick, box_col):
-    df_slice = slice_laps(season_pick, race_pick, driver_pick)
+def show_box(season_pick, race_pick, session_pick, driver_pick, box_col):
+    df_slice = slice_laps(season_pick, race_pick, session_pick, driver_pick, clean_only=True)
+    if df_slice.empty:
+        return empty_fig('No clean laps for this filter')
     return px.box(df_slice, x=box_col, y='lap_time', color=box_col,
-                  title=f'Lap time by {box_col}')
+                  title=f'Lap time by {box_col} (clean laps)')
 
 #================================
 # callback for Tires
@@ -274,8 +380,11 @@ def show_box(season_pick, race_pick, driver_pick, box_col):
 @my_app.callback(Output('tire_graph', 'figure'),
                  filter_inputs + [Input('tire_view', 'value')])
 
-def show_tires(season_pick, race_pick, driver_pick, value):
-    df_slice = slice_laps(season_pick, race_pick, driver_pick)
+def show_tires(season_pick, race_pick, session_pick, driver_pick, value):
+    # every lap counts here (pit and safety car laps still use tires)
+    df_slice = slice_laps(season_pick, race_pick, session_pick, driver_pick)
+    if df_slice['tires'].count() == 0:
+        return empty_fig('No tire data for this filter')
     if value == 'Bar':
         # laps for each tire compound per team
         team_tire_df = df_slice.groupby(['team', 'tires']).size().reset_index(name='laps')
@@ -298,8 +407,10 @@ def show_tires(season_pick, race_pick, driver_pick, value):
                             Input('pick_x', 'value'),
                             Input('bins', 'value')])
 
-def show_explorer(season_pick, race_pick, driver_pick, y_feat, plot_type, x_feat, bins):
-    df_slice = slice_laps(season_pick, race_pick, driver_pick)
+def show_explorer(season_pick, race_pick, session_pick, driver_pick, y_feat, plot_type, x_feat, bins):
+    df_slice = slice_laps(season_pick, race_pick, session_pick, driver_pick, clean_only=True)
+    if df_slice.empty:
+        return empty_fig('No clean laps for this filter')
 
     if plot_type == 'Histogram':
         return px.histogram(df_slice, x=y_feat, nbins=bins, title=f'Distribution of {y_feat}')
@@ -352,7 +463,7 @@ def show_analytics(value):
 #================================
 @my_app.callback(Output('replay_graph', 'figure'), filter_inputs)
 
-def show_replay(season_pick, race_pick, driver_pick):
+def show_replay(season_pick, race_pick, session_pick, driver_pick):
     track_xy, car_pos = backend.get_positions(season_pick, race_pick)
     if driver_pick:
         car_pos = car_pos[car_pos['driver'].isin(driver_pick)]

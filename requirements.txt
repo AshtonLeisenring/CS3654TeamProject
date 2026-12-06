@@ -1,8 +1,13 @@
+# Dashboard
 dash>=4.0
+dash-bootstrap-components>=2.0
 plotly>=6.0
-pandas>=2.2,<3.0      # FastF1 does not support pandas 3 yet
+gunicorn>=23.0        # serves main:server in Docker
+
+# Data pipeline + analytics
+pandas>=2.2,<3.0      # pipeline is tested on pandas 2.x
 numpy>=2.0
 scipy>=1.11
 scikit-learn>=1.5
 pyarrow>=17.0
-fastf1>=3.9
+requests>=2.31

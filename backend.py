@@ -1,19 +1,21 @@
 #====================================== Backend hooks
-# Nakul: replace the inside of each function with the real pipeline.
-# Keep the function names and the returned column names the same
-# and the dashboard works without any changes to main.py.
-# Everything below is fake data for now.
+# Adapter between the data pipeline (pipeline/) and the dashboard (main.py).
+# Function names and returned column names are the contract main.py relies on.
+#
+# Real data:   load_laps()
+# Still fake:  get_pca, get_lda, get_clusters, get_classification, get_positions
 #======================================
+from functools import lru_cache
+
 import numpy as np
 import pandas as pd
+
+from pipeline.data import load_laps as pipeline_laps
 
 np.random.seed(3654)
 
 driver_codes = ['VER', 'NOR', 'LEC', 'HAM', 'PIA']
-team_map = {'VER': 'Red Bull', 'NOR': 'McLaren', 'LEC': 'Ferrari', 'HAM': 'Ferrari', 'PIA': 'McLaren'}
 compounds = ['SOFT', 'MEDIUM', 'HARD']
-gp_names = ['Bahrain', 'Monaco', 'Monza']
-year_list = [2024, 2025]
 
 
 #================================
@@ -21,49 +23,50 @@ year_list = [2024, 2025]
 # Numerical: lap_time, speed, tire_life, track_temp, air_temp,
 #            sector1, sector2, sector3 (all times in seconds)
 # Categorical: driver, tires, race (event), session, team
-# Also: season, lap
+# Also: season, lap, date (lap start, UTC), is_clean (representative lap)
 #================================
-session_types = ['Practice 1', 'Qualifying', 'Race']
+
+# pipeline column -> dashboard column.
+# Note: the pipeline's own `lap_time` is a display string ("1:31.245"); the numeric
+# lap time in seconds is `lap_duration`, so that is what becomes `lap_time` here.
+LAP_COLUMNS = {
+    'season': 'season',
+    'event_name': 'race',
+    'session_type': 'session',
+    'driver': 'driver',
+    'team': 'team',
+    'lap_number': 'lap',
+    'lap_duration': 'lap_time',
+    'sector_1': 'sector1',
+    'sector_2': 'sector2',
+    'sector_3': 'sector3',
+    'speed_trap': 'speed',
+    'compound': 'tires',
+    'tyre_age': 'tire_life',
+    'track_temperature': 'track_temp',
+    'air_temperature': 'air_temp',
+    'date_start': 'date',
+    'is_clean': 'is_clean',
+}
 
 
+@lru_cache(maxsize=1)
 def load_laps():
-    lap_rows = []
-    for yr in year_list:
-        for gp in gp_names:
-            base_track = np.random.uniform(28, 42)
-            base_air = np.random.uniform(18, 30)
-            for sess in session_types:
-                for code in driver_codes:
-                    compound_now = np.random.choice(compounds)
-                    stint_age = 0
-                    for lap_no in range(1, 21):
-                        # pit stop halfway through
-                        if lap_no == 11:
-                            compound_now = np.random.choice(compounds)
-                            stint_age = 0
-                        stint_age += 1
-                        track_now = base_track + np.random.normal(0, 1.5)
-                        s1 = np.random.uniform(29.5, 30.5) + stint_age * 0.015
-                        s2 = np.random.uniform(39.5, 40.5) + stint_age * 0.02 + (track_now - 35) * 0.01
-                        s3 = np.random.uniform(22.5, 23.5) + stint_age * 0.015
-                        lap_rows.append({
-                            'season': yr,
-                            'race': gp,
-                            'session': sess,
-                            'driver': code,
-                            'team': team_map[code],
-                            'lap': lap_no,
-                            'lap_time': round(s1 + s2 + s3, 3),
-                            'sector1': round(s1, 3),
-                            'sector2': round(s2, 3),
-                            'sector3': round(s3, 3),
-                            'speed': round(np.random.uniform(300, 330), 1),
-                            'tires': compound_now,
-                            'tire_life': stint_age,
-                            'track_temp': round(track_now, 1),
-                            'air_temp': round(base_air + np.random.normal(0, 1), 1),
-                        })
-    return pd.DataFrame(lap_rows)
+    """Every lap from data/processed/laps.parquet, in the dashboard's column names.
+
+    Laps with a missing lap time are kept (they still count for tire usage);
+    filter on `is_clean` for pace analysis. Returns a shared frame: don't mutate.
+    """
+    lap_df = pipeline_laps()[list(LAP_COLUMNS)].rename(columns=LAP_COLUMNS)
+    # Plain strings instead of pandas categoricals, so groupby and plotly only
+    # see values that are actually present in the filtered slice.
+    for col in ['race', 'session', 'driver', 'team', 'tires']:
+        lap_df[col] = lap_df[col].astype(object).where(lap_df[col].notna(), None)
+    # Nullable ints (Int16 with <NA>) -> float, which plotly serialises cleanly.
+    lap_df['tire_life'] = lap_df['tire_life'].astype('float64')
+    lap_df['season'] = lap_df['season'].astype(int)
+    lap_df['lap'] = lap_df['lap'].astype(int)
+    return lap_df
 
 
 #================================
