@@ -12,7 +12,7 @@ from . import config
 @lru_cache(maxsize=1)
 def _laps() -> pd.DataFrame:
     if not config.LAPS_PATH.exists():
-        raise FileNotFoundError(f"{config.LAPS_PATH} not found; run `python -m backend.build` first")
+        raise FileNotFoundError(f"{config.LAPS_PATH} not found; run `python -m pipeline.build` first")
     return pd.read_parquet(config.LAPS_PATH)
 
 

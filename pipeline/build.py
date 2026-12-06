@@ -1,9 +1,9 @@
 """Build the processed lap dataset.
 
 Usage (from the repo root):
-    python -m backend.build                              # all seasons, laps only
-    python -m backend.build --seasons 2024 2025
-    python -m backend.build --telemetry Race Qualifying  # also aggregate car telemetry
+    python -m pipeline.build                              # all seasons, laps only
+    python -m pipeline.build --seasons 2024 2025
+    python -m pipeline.build --telemetry Race Qualifying  # also aggregate car telemetry
 
 Raw OpenF1 responses are cached under data/cache/, so re-runs only download
 new sessions and an interrupted build picks up where it stopped.
@@ -25,7 +25,7 @@ from .ingest import fetch_session, list_sessions
 from .openf1 import OpenF1Client
 from .telemetry import session_telemetry
 
-log = logging.getLogger("backend.build")
+log = logging.getLogger("pipeline.build")
 
 
 def build(seasons, telemetry_sessions=(), session_types=None) -> pd.DataFrame:

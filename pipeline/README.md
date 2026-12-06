@@ -22,9 +22,9 @@ FastF1 pins `pandas<3`, so this needs its own environment.
 ## Build
 
 ```bash
-python -m backend.build                                # everything, laps only (~1 h first run)
-python -m backend.build --seasons 2025 --session-types Race Qualifying
-python -m backend.build --telemetry Race               # + per-lap car telemetry (slow, see below)
+python -m pipeline.build                                # everything, laps only (~1 h first run)
+python -m pipeline.build --seasons 2025 --session-types Race Qualifying
+python -m pipeline.build --telemetry Race               # + per-lap car telemetry (slow, see below)
 ```
 
 * Raw responses are cached as gzip JSON in `data/cache/`. Re-runs only download
@@ -40,7 +40,7 @@ python -m backend.build --telemetry Race               # + per-lap car telemetry
 ## Use from the app
 
 ```python
-from backend.data import load_laps, load_sessions
+from pipeline.data import load_laps, load_sessions
 laps = load_laps()                 # every lap
 pace = load_laps(clean_only=True)  # representative laps only (is_clean)
 ```

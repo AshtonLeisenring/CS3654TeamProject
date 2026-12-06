@@ -5,5 +5,5 @@ __pycache__/
 # OpenF1 response cache and intermediate build artifacts (rebuildable)
 data/cache/
 data/telemetry/
-# Built dataset: regenerate with `python -m backend.build` (decide later whether to commit for deploy)
+# Built dataset: regenerate with `python -m pipeline.build` (decide later whether to commit for deploy)
 data/processed/
