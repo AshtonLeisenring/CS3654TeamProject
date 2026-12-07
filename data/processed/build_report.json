@@ -1,0 +1,68 @@
+{
+  "laps": 262796,
+  "clean_laps": 129639,
+  "sessions": 459,
+  "events": 94,
+  "drivers": 60,
+  "seasons": [
+    2023,
+    2024,
+    2025,
+    2026
+  ],
+  "laps_by_season": {
+    "2023": 63051,
+    "2024": 67799,
+    "2025": 68829,
+    "2026": 63117
+  },
+  "laps_by_session_type": {
+    "Day 1": 6037,
+    "Day 2": 6140,
+    "Day 3": 6547,
+    "Practice 1": 42804,
+    "Practice 2": 33627,
+    "Practice 3": 24632,
+    "Qualifying": 28461,
+    "Race": 99553,
+    "Sprint": 9236,
+    "Sprint Qualifying": 5759
+  },
+  "dropped_from_clean": {
+    "missing_lap_duration": 26255,
+    "pit_out_lap": 35314,
+    "pit_in_lap": 28091,
+    "slower_than_107pct": 105685,
+    "sector_sum_mismatch": 3559
+  },
+  "missing_fraction": {
+    "date_start": 0.002,
+    "sector_1": 0.0926,
+    "sector_2": 0.0093,
+    "sector_3": 0.0254,
+    "speed_i1": 0.0881,
+    "speed_i2": 0.0133,
+    "lap_duration": 0.0999,
+    "speed_trap": 0.0697,
+    "stint_number": 0.0069,
+    "compound": 0.0147,
+    "tyre_age": 0.0071,
+    "stint_lap": 0.0069,
+    "air_temperature": 0.0066,
+    "track_temperature": 0.0066,
+    "humidity": 0.0066,
+    "pressure": 0.0066,
+    "wind_speed": 0.0066,
+    "wind_direction": 0.0066,
+    "lap_time": 0.0999,
+    "gap_to_session_best": 0.0999,
+    "pct_off_session_best": 0.0999,
+    "gap_to_personal_best": 0.0999,
+    "compound_hardness": 0.0541,
+    "tyre_stress": 0.0541,
+    "degradation_slope": 0.5548
+  },
+  "sessions_without_laps": [
+    9900
+  ]
+}

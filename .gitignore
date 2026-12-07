@@ -5,7 +5,7 @@ __pycache__/
 # OpenF1 response cache and intermediate build artifacts (rebuildable)
 data/cache/
 data/telemetry/
-# Built dataset: regenerate with `python -m pipeline.build` (decide later whether to commit for deploy)
-data/processed/
+# data/processed/ (laps.parquet, sessions.parquet) is committed so the app runs right after a
+# clone; regenerate it with `python -m pipeline.build`.
 # Race replay: per-driver intermediates are rebuildable; data/replay/*.parquet|json are the outputs
 data/replay/parts/
