@@ -36,16 +36,50 @@ def session_telemetry(client: OpenF1Client, session_key: int, laps: pd.DataFrame
     for driver_number, driver_laps in laps.groupby("driver_number"):
         path = out_dir / f"{session_key}_{driver_number}.parquet"
         if not path.exists():
+            # Only request the span this driver was running laps; pre-race data (garage,
+            # formation, rain delays) can double the response and OpenF1 then refuses it.
+            window = _lap_window(driver_laps)
             car = pd.DataFrame(client.get("car_data", use_cache=False,
                                           session_key=session_key,
-                                          driver_number=int(driver_number)))
+                                          driver_number=int(driver_number), **window))
             agg = aggregate_driver(car, driver_laps)
             agg.to_parquet(path, index=False)
-        agg = pd.read_parquet(path)
+        agg = flag_sensor_faults(pd.read_parquet(path))
         agg["session_key"] = session_key
         agg["driver_number"] = driver_number
         frames.append(agg)
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def flag_sensor_faults(agg: pd.DataFrame) -> pd.DataFrame:
+    """Catch channels that report samples but no real signal.
+
+    * A dead feed reports zeros on every channel (2025 Monza, ALB laps 2-10), so the lap
+      passes the missing-data check. A racing lap never tops out below 100 km/h.
+    * A dead throttle channel reads ~0% while the car reaches race speed (2025 Imola, ANT
+      laps 36-42); only the throttle metric is blanked, the other channels are fine.
+    """
+    if agg.empty or "top_speed" not in agg:
+        return agg
+    agg = agg.copy()
+    dead = agg["tel_valid"].astype(bool) & (agg["top_speed"] < 100)
+    metrics = [c for c in TEL_COLUMNS if c not in ("tel_valid", "tel_missing_frac")]
+    agg.loc[dead, metrics] = np.nan
+    agg.loc[dead, "tel_valid"] = False
+    no_throttle = (agg["pct_full_throttle"] < 5) & (agg["top_speed"] > 250)
+    agg.loc[no_throttle, "pct_full_throttle"] = np.nan
+    return agg
+
+
+def _lap_window(laps: pd.DataFrame, pad_s: float = 5.0) -> dict:
+    """OpenF1 date filters covering the driver's laps (empty when lap times are missing)."""
+    timed = laps.dropna(subset=["date_start"])
+    if timed.empty:
+        return {}
+    end = timed["date_start"] + pd.to_timedelta(timed["lap_duration"].fillna(300), unit="s")
+    fmt = "%Y-%m-%dT%H:%M:%S"
+    return {"date>": (timed["date_start"].min() - pd.Timedelta(seconds=pad_s)).strftime(fmt),
+            "date<": (end.max() + pd.Timedelta(seconds=pad_s)).strftime(fmt)}
 
 
 def aggregate_driver(car: pd.DataFrame, laps: pd.DataFrame) -> pd.DataFrame:

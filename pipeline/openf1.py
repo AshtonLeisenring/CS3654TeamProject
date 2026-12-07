@@ -16,7 +16,9 @@ from pathlib import Path
 import requests
 
 BASE_URL = "https://api.openf1.org/v1"
-RETRY_STATUSES = {429, 500, 502, 503, 504}
+# 422 is normally a bad request, but OpenF1 also returns it, intermittently, for very
+# large responses (e.g. a whole race of car_data), so it is retried too.
+RETRY_STATUSES = {422, 429, 500, 502, 503, 504}
 
 log = logging.getLogger(__name__)
 

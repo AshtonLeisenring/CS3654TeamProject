@@ -4,6 +4,7 @@ Usage (from the repo root):
     python -m pipeline.build                              # all seasons, laps only
     python -m pipeline.build --seasons 2024 2025
     python -m pipeline.build --telemetry Race Qualifying  # also aggregate car telemetry
+    python -m pipeline.build --telemetry Race --telemetry-seasons 2025  # telemetry for 2025 races only
 
 Raw OpenF1 responses are cached under data/cache/, so re-runs only download
 new sessions and an interrupted build picks up where it stopped.
@@ -28,7 +29,7 @@ from .telemetry import session_telemetry
 log = logging.getLogger("pipeline.build")
 
 
-def build(seasons, telemetry_sessions=(), session_types=None) -> pd.DataFrame:
+def build(seasons, telemetry_sessions=(), session_types=None, telemetry_seasons=None) -> pd.DataFrame:
     client = OpenF1Client(config.CACHE_DIR)
     sessions = list_sessions(client, seasons)
     if session_types:
@@ -50,7 +51,7 @@ def build(seasons, telemetry_sessions=(), session_types=None) -> pd.DataFrame:
     df = add_features(clean_laps(pd.concat(frames, ignore_index=True)))
 
     if telemetry_sessions:
-        df = _add_telemetry(client, df, telemetry_sessions)
+        df = _add_telemetry(client, df, telemetry_sessions, telemetry_seasons)
 
     config.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     df.to_parquet(config.LAPS_PATH, index=False)
@@ -61,8 +62,11 @@ def build(seasons, telemetry_sessions=(), session_types=None) -> pd.DataFrame:
     return df
 
 
-def _add_telemetry(client, df, session_types) -> pd.DataFrame:
-    keys = df.loc[df["session_type"].isin(session_types), "session_key"].unique()
+def _add_telemetry(client, df, session_types, seasons=None) -> pd.DataFrame:
+    want = df["session_type"].isin(session_types)
+    if seasons:
+        want &= df["season"].isin(seasons)
+    keys = df.loc[want, "session_key"].unique()
     log.info("Aggregating telemetry for %d sessions (~20 driver downloads each)", len(keys))
     frames = []
     for i, key in enumerate(keys, 1):
@@ -110,12 +114,14 @@ def main():
                    help='Restrict to session names, e.g. "Race" "Qualifying" "Day 2"')
     p.add_argument("--telemetry", nargs="*", default=[], metavar="SESSION_TYPE",
                    help='Session names to aggregate car telemetry for, e.g. "Race". Slow.')
+    p.add_argument("--telemetry-seasons", nargs="+", type=int, default=None,
+                   help="Only aggregate telemetry for these seasons (laps still cover --seasons)")
     p.add_argument("-q", "--quiet", action="store_true")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.WARNING if args.quiet else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
-    build(args.seasons, args.telemetry, args.session_types)
+    build(args.seasons, args.telemetry, args.session_types, args.telemetry_seasons)
 
 
 if __name__ == "__main__":
