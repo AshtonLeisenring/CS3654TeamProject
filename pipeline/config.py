@@ -7,6 +7,7 @@ DATA_DIR = REPO_ROOT / "data"
 CACHE_DIR = DATA_DIR / "cache"            # raw OpenF1 JSON responses (gzip)
 TELEMETRY_DIR = DATA_DIR / "telemetry"    # per (session, driver) telemetry aggregates
 PROCESSED_DIR = DATA_DIR / "processed"    # final tables consumed by the app
+REPLAY_DIR = DATA_DIR / "replay"          # per-session race replay files (see pipeline/replay.py)
 
 LAPS_PATH = PROCESSED_DIR / "laps.parquet"
 SESSIONS_PATH = PROCESSED_DIR / "sessions.parquet"

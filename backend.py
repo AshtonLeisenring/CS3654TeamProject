@@ -2,15 +2,17 @@
 # Adapter between the data pipeline (pipeline/) and the dashboard (main.py).
 # Function names and returned column names are the contract main.py relies on.
 #
-# Real data:   load_laps()
-# Still fake:  get_pca, get_lda, get_clusters, get_classification, get_positions
+# Real data:   load_laps(), get_replay()
+# Still fake:  get_pca, get_lda, get_clusters, get_classification
 #======================================
+import json
 from functools import lru_cache
 
 import numpy as np
 import pandas as pd
 
-from pipeline.data import load_laps as pipeline_laps
+from pipeline.data import load_laps as pipeline_laps, load_sessions as pipeline_sessions
+from pipeline.replay import session_paths as replay_paths
 
 np.random.seed(3654)
 
@@ -134,28 +136,52 @@ def get_classification():
 
 
 #================================
-# Car positions for the race replay
-# Returns (track_xy, car_pos)
-#   track_xy: DataFrame with x, y tracing one lap of the circuit
-#   car_pos: DataFrame with frame, driver, x, y (one row per car per frame)
-# Real version: FastF1 telemetry X and Y, sampled at even time steps
+# Race replay (real OpenF1 car positions, built by `python -m pipeline.replay`)
+# Returns a JSON-ready dict for the browser player in assets/replay.js, or None
+# when the session is not a Race/Sprint or its replay has not been built.
+#   t_start, t_end, dt: race clock in seconds (0 = lights out), sample spacing
+#   track: {x, y} circuit outline
+#   drivers: [{number, code, team, colour}]
+#   cars: {number: {x: [...], y: [...]}}, one value per dt step, null when off track
+#   laps: [[t, lap]] leader lap starts, total_laps
+#   positions: [[t, number, position]] running-order changes
+#   status: [{t, label, colour}] track status, messages: [[t, text]] race control
 #================================
-def get_positions(season_pick, race_pick):
-    angle = np.linspace(0, 2 * np.pi, 400)
-    radius = 1 + 0.3 * np.sin(3 * angle) + 0.15 * np.cos(5 * angle)
-    track_xy = pd.DataFrame({'x': radius * np.cos(angle),
-                             'y': 0.6 * radius * np.sin(angle)})
+REPLAY_SESSIONS = ('Race', 'Sprint')
 
-    n_frames = 120
-    pos_rows = []
-    for idx, code in enumerate(driver_codes):
-        pace = 1 + 0.03 * idx          # each car a little different speed
-        start = -0.04 * idx            # staggered grid
-        for frame_no in range(n_frames):
-            progress = (start + pace * frame_no / n_frames) % 1
-            point = int(progress * (len(track_xy) - 1))
-            pos_rows.append({'frame': frame_no,
-                             'driver': code,
-                             'x': track_xy['x'].iloc[point],
-                             'y': track_xy['y'].iloc[point]})
-    return track_xy, pd.DataFrame(pos_rows)
+
+def replay_session_key(season_pick, race_pick, session_pick):
+    # 'All sessions' (or no pick) means the race; other non-race sessions have no replay
+    session_name = 'Race' if session_pick in (None, 'All sessions') else session_pick
+    if session_name not in REPLAY_SESSIONS:
+        return None, session_name
+    sessions = pipeline_sessions()
+    hit = sessions[(sessions['season'] == season_pick) &
+                   (sessions['event_name'] == race_pick) &
+                   (sessions['session_type'] == session_name)]
+    return (int(hit['session_key'].iloc[0]), session_name) if len(hit) else (None, session_name)
+
+
+def get_replay(season_pick, race_pick, session_pick):
+    session_key, _ = replay_session_key(season_pick, race_pick, session_pick)
+    if session_key is None:
+        return None
+    pq_path, json_path = replay_paths(session_key)
+    if not (pq_path.exists() and json_path.exists()):
+        return None
+    return _replay_payload(session_key)
+
+
+@lru_cache(maxsize=8)
+def _replay_payload(session_key):
+    pq_path, json_path = replay_paths(session_key)
+    replay = json.loads(json_path.read_text())
+    samples = pd.read_parquet(pq_path)
+    cars = {}
+    for number, car in samples.sort_values(['driver_number', 't']).groupby('driver_number'):
+        cars[str(int(number))] = {
+            axis: car[axis].astype(object).where(car[axis].notna(), None).tolist()
+            for axis in ('x', 'y')
+        }
+    replay['cars'] = cars
+    return replay

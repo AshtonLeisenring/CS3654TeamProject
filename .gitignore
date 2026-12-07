@@ -7,3 +7,5 @@ data/cache/
 data/telemetry/
 # Built dataset: regenerate with `python -m pipeline.build` (decide later whether to commit for deploy)
 data/processed/
+# Race replay: per-driver intermediates are rebuildable; data/replay/*.parquet|json are the outputs
+data/replay/parts/

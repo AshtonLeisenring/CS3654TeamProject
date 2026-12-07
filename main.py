@@ -1,9 +1,11 @@
 #====================================== Phase I
+from pathlib import Path
+
 import pandas as pd
 import dash as dash
 from dash import dcc, html
 import dash_bootstrap_components as dbc
-from dash.dependencies import Input, Output, State
+from dash.dependencies import Input, Output, State, ClientsideFunction
 import plotly.express as px
 import plotly.graph_objects as go
 import backend
@@ -88,8 +90,12 @@ start_drivers = drivers_in(start_season, start_race, start_session)
 
 #====================================== Phase II
 my_app = dash.Dash('F1 Dashboard',
+                   # assets/replay.js runs the race replay in the browser
+                   assets_folder=str(Path(__file__).resolve().parent / 'assets'),
                    external_stylesheets=[dbc.themes.BOOTSTRAP],
-                   suppress_callback_exceptions=True)
+                   suppress_callback_exceptions=True,
+                   # gzip responses; a race replay is ~3 MB of JSON, ~1 MB compressed
+                   compress=True)
 
 # gunicorn uses this to run the app inside Docker on Google Cloud
 server = my_app.server
@@ -219,9 +225,31 @@ explorer_layout = html.Div([
     dcc.Graph(id='explore_graph'),
 ])
 
+#================================
+# Race replay: the whole race is sent to the browser once (replay_data) and
+# assets/replay.js moves the cars, so playback stays smooth at any speed
+#================================
 replay_layout = html.Div([
-    html.P('Press play to watch the cars go around the track'),
-    dcc.Graph(id='replay_graph', style={'height': '700px'}),
+    html.Div(id='replay_message'),
+    html.Div(id='replay_body', children=[
+        dbc.Row([
+            dbc.Col(html.Button('▶ Play', id='replay_play', n_clicks=0,
+                                className='btn btn-primary'), width='auto'),
+            dbc.Col([
+                dbc.Label('Speed', className='me-2 mb-0'),
+                dcc.Dropdown(id='replay_speed', clearable=False, value=10, style={'width': '110px'},
+                             options=[{'label': f'{x}x', 'value': x} for x in [1, 2, 5, 10, 20, 50]]),
+            ], width='auto', className='d-flex align-items-center'),
+            dbc.Col(html.Small('Drag the slider to jump to any lap. Drivers not picked in the '
+                               'filter bar are dimmed.', className='text-muted'),
+                    className='d-flex align-items-center'),
+        ], className='mb-2 g-3'),
+        dcc.Slider(id='replay_time', min=0, max=1, value=0, step=0.5, updatemode='drag'),
+        dcc.Graph(id='replay_graph', style={'height': '720px'},
+                  config={'displayModeBar': False}),
+    ]),
+    dcc.Store(id='replay_data'),
+    dcc.Interval(id='replay_tick', interval=100, disabled=True),
 ])
 
 analytics_layout = html.Div([
@@ -459,35 +487,58 @@ def show_analytics(value):
 
 
 #================================
-# callback for Race Replay (animation_frame, Sep 24 and Sep 29 class code)
+# callbacks for Race Replay
+# Server: load the picked race. Browser (assets/replay.js): play/pause, advance the
+# race clock on each tick, and draw cars, leaderboard, lap counter and flags.
 #================================
-@my_app.callback(Output('replay_graph', 'figure'), filter_inputs)
+@my_app.callback([Output('replay_data', 'data'),
+                  Output('replay_message', 'children'),
+                  Output('replay_body', 'style'),
+                  Output('replay_time', 'min'),
+                  Output('replay_time', 'max'),
+                  Output('replay_time', 'marks'),
+                  Output('replay_time', 'value')],
+                 [Input('pick_season', 'value'),
+                  Input('pick_race', 'value'),
+                  Input('pick_session', 'value')])
 
-def show_replay(season_pick, race_pick, session_pick, driver_pick):
-    track_xy, car_pos = backend.get_positions(season_pick, race_pick)
-    if driver_pick:
-        car_pos = car_pos[car_pos['driver'].isin(driver_pick)]
+def load_replay(season_pick, race_pick, session_pick):
+    replay = backend.get_replay(season_pick, race_pick, session_pick)
+    if replay is None:
+        _, session_name = backend.replay_session_key(season_pick, race_pick, session_pick)
+        if session_name not in backend.REPLAY_SESSIONS:
+            why = (f'Replays are available for Race and Sprint sessions. '
+                   f'Pick one in the Session filter (currently {session_name}).')
+        else:
+            why = (f'No replay has been built for the {season_pick} {race_pick} {session_name}. '
+                   f'Build one with: python -m pipeline.replay --seasons {season_pick}')
+        return None, dbc.Alert(why, color='secondary'), {'display': 'none'}, 0, 1, {}, 0
 
-    pad = 0.1
-    fig_replay = px.scatter(car_pos, x='x', y='y', color='driver',
-                            animation_frame='frame',
-                            animation_group='driver',
-                            text='driver',
-                            range_x=[track_xy['x'].min() - pad, track_xy['x'].max() + pad],
-                            range_y=[track_xy['y'].min() - pad, track_xy['y'].max() + pad],
-                            title=f'{race_pick} {season_pick} race replay')
-    fig_replay.update_traces(marker=dict(size=16), textposition='top center')
+    # slider marks every 10 laps
+    lap_marks = {lap_t: f'L{lap_no}' for lap_t, lap_no in replay['laps']
+                 if lap_no == 1 or lap_no % 10 == 0}
+    title = html.H5(f"{replay['season']} {replay['event_name']}: {replay['session_type']}")
+    return (replay, title, {}, replay['t_start'], replay['t_end'], lap_marks, replay['t_start'])
 
-    # track outline stays fixed while the cars move
-    fig_replay.add_trace(go.Scatter(x=track_xy['x'], y=track_xy['y'], mode='lines',
-                                    line=dict(color='gray', width=8),
-                                    hoverinfo='skip', showlegend=False))
 
-    fig_replay.update_layout(xaxis_visible=False, yaxis_visible=False,
-                             yaxis_scaleanchor='x')
-    fig_replay.layout.updatemenus[0].buttons[0].args[1]['frame']['duration'] = 80
-    fig_replay.layout.updatemenus[0].buttons[0].args[1]['transition']['duration'] = 0
-    return fig_replay
+my_app.clientside_callback(
+    ClientsideFunction(namespace='replay', function_name='togglePlay'),
+    [Output('replay_tick', 'disabled'), Output('replay_play', 'children')],
+    [Input('replay_play', 'n_clicks'), Input('replay_data', 'data')],
+    [State('replay_tick', 'disabled')])
+
+my_app.clientside_callback(
+    ClientsideFunction(namespace='replay', function_name='advance'),
+    Output('replay_time', 'value', allow_duplicate=True),
+    [Input('replay_tick', 'n_intervals')],
+    [State('replay_time', 'value'), State('replay_speed', 'value'),
+     State('replay_time', 'max')],
+    prevent_initial_call=True)
+
+my_app.clientside_callback(
+    ClientsideFunction(namespace='replay', function_name='render'),
+    Output('replay_graph', 'figure'),
+    [Input('replay_time', 'value'), Input('replay_data', 'data'), Input('pick_drivers', 'value')])
 
 
 #====================================== Phase V

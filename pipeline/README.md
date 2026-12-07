@@ -45,6 +45,33 @@ laps = load_laps()                 # every lap
 pace = load_laps(clean_only=True)  # representative laps only (is_clean)
 ```
 
+## Race replay
+
+The dashboard's Race Replay tab plays back real car positions. It needs its own build
+step, run after `python -m pipeline.build`. It only reads `data/processed/` and never
+rewrites `laps.parquet`.
+
+```bash
+python -m pipeline.replay --seasons 2025                   # every Race and Sprint (~80 s each)
+python -m pipeline.replay --seasons 2025 --events Monaco   # one event
+python -m pipeline.replay --seasons 2025 --force           # rebuild existing sessions
+```
+
+Per session it writes two files to `data/replay/`:
+
+| File | Contents |
+|---|---|
+| `{session_key}.parquet` | `t` (s from lights out), `driver_number`, `x`, `y` (decimetres): OpenF1 `location` resampled to 2 Hz, null when the car is off track or more than 30 s past its last lap. ~1.3 MB per race |
+| `{session_key}.json` | track outline (raw samples of the fastest clean lap), drivers and team colours, leader lap-start times, running-order changes (`position`), track status and race-control messages (`race_control`) |
+
+* `location` is about 3 MB per driver, so raw responses are not cached. Each driver's
+  resampled track goes to `data/replay/parts/` (gitignored) as soon as it is done, so an
+  interrupted build resumes per driver.
+* Track status is derived from race control: SC / VSC / red flag hold until a track-wide
+  green or clear; marshal-sector yellows show when nothing bigger is active. Blue flags and
+  DRS notices are left out of the message ticker.
+* Built so far: the 2025 season. Other seasons show a "not built" message in the app.
+
 ## Columns in `laps.parquet`
 
 | Column | Type | Notes |
@@ -93,6 +120,7 @@ other channels over distance. Laps missing more than 5% of their data are marked
 | `telemetry.py` | car_data → per-lap aggregates |
 | `build.py` | CLI that runs the above and writes `data/processed/` |
 | `data.py` | cached loaders for the app |
+| `replay.py` | CLI: car positions, running order and track status for the race replay |
 
 Encoding and scaling (one-hot, target encoding, standard scaling) are not done
 here. They belong inside the modelling pipelines, fitted on training folds only,
