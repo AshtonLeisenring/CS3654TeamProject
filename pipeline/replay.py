@@ -45,10 +45,23 @@ def session_paths(session_key: int):
 
 
 #================================ timing
-def race_window(laps: pd.DataFrame) -> tuple[pd.Timestamp, float]:
-    """(t0, end): t0 is lights out (lap 1 start), end is seconds after t0 when the last car finishes."""
+def race_window(laps: pd.DataFrame, race_control: list[dict],
+                session_start: pd.Timestamp) -> tuple[pd.Timestamp, float]:
+    """(t0, end): t0 is lights out, end is seconds after t0 when the last car finishes.
+
+    Lights out is the lap-1 start time. OpenF1's lap feed sometimes has gaps (2025 Miami
+    has no times for laps 1-24), so it falls back to race control's "SESSION STARTED"
+    and then to the scheduled session start.
+    """
     starts = laps.loc[laps["lap_number"] == 1, "date_start"].dropna()
-    t0 = starts.min() if not starts.empty else laps["date_start"].min()
+    if not starts.empty:
+        t0 = starts.min()
+    else:
+        started = [m["date"] for m in race_control
+                   if m.get("category") == "SessionStatus"
+                   and "STARTED" in (m.get("message") or "").upper()]
+        t0 = (pd.to_datetime(max(started), utc=True, format="ISO8601") if started
+              else pd.Timestamp(session_start))
     lap_end = laps["date_start"] + pd.to_timedelta(laps["lap_duration"].fillna(LAST_LAP_FALLBACK), unit="s")
     end = (lap_end.max() - t0).total_seconds() + POST_FINISH
     return t0, end
@@ -59,6 +72,19 @@ def seconds_since(dates, t0: pd.Timestamp) -> np.ndarray:
 
 
 #================================ positions
+def lap_timeline(laps: pd.DataFrame, t0: pd.Timestamp) -> list[list]:
+    """[[t, lap]] for every lap 1..N: the first car's start time of each lap.
+
+    Lap 1 starts at t0; laps the feed has no time for are interpolated between known ones.
+    """
+    known = (laps.dropna(subset=["date_start"]).groupby("lap_number")["date_start"].min()
+             .map(lambda ts: (ts - t0).total_seconds()))
+    known[1] = 0.0
+    all_laps = pd.RangeIndex(1, int(laps["lap_number"].max()) + 1)
+    t = known.sort_index().reindex(all_laps).interpolate(method="index", limit_area="inside")
+    return [[round(float(v), 2), int(lap)] for lap, v in t.dropna().items()]
+
+
 def resample_driver(samples: pd.DataFrame, t0: pd.Timestamp, grid: np.ndarray,
                     visible_until: float) -> pd.DataFrame:
     """Interpolate one car's raw ~3.7 Hz samples onto the shared grid."""
@@ -186,7 +212,8 @@ def track_status(records: list[dict], t0: pd.Timestamp) -> tuple[list[dict], lis
 def build_session(client: OpenF1Client, meta: dict, laps: pd.DataFrame) -> None:
     key = int(meta["session_key"])
     pq_path, json_path = session_paths(key)
-    t0, end = race_window(laps)
+    race_control = client.get("race_control", session_key=key)
+    t0, end = race_window(laps, race_control, meta["date_start"])
     grid = np.arange(-PRE_START, end + DT / 2, DT).round(2)
     ref_lap = outline_lap(laps)
     track_path = PARTS_DIR / f"{key}_track.json"
@@ -216,9 +243,8 @@ def build_session(client: OpenF1Client, meta: dict, laps: pd.DataFrame) -> None:
         positions[axis] = positions[axis].round().astype("Int32")
 
     order = running_order(client.get("position", session_key=key), t0)
-    status, ticker = track_status(client.get("race_control", session_key=key), t0)
+    status, ticker = track_status(race_control, t0)
 
-    lap_starts = laps.dropna(subset=["date_start"]).groupby("lap_number")["date_start"].min()
     drivers = (laps.sort_values("lap_number")
                .groupby("driver_number", observed=True)[["driver", "team_colour", "team"]].last())
     track = json.loads(track_path.read_text()) if track_path.exists() else {"x": [], "y": []}
@@ -236,7 +262,7 @@ def build_session(client: OpenF1Client, meta: dict, laps: pd.DataFrame) -> None:
         "drivers": [{"number": int(n), "code": str(r["driver"]), "team": str(r["team"]),
                      "colour": "#" + (str(r["team_colour"]) if pd.notna(r["team_colour"]) else "888888")}
                     for n, r in drivers.iterrows()],
-        "laps": [[round((ts - t0).total_seconds(), 2), int(lap)] for lap, ts in lap_starts.items()],
+        "laps": lap_timeline(laps, t0),
         "total_laps": int(laps["lap_number"].max()),
         "positions": order,
         "status": status,
@@ -266,7 +292,11 @@ def build(seasons, session_types=REPLAY_SESSION_TYPES, events=None, force=False)
     started = time.monotonic()
     for i, meta in enumerate(sessions.sort_values("date_start").to_dict("records"), 1):
         name = f"{meta['season']} {meta['event_name']} - {meta['session_type']}"
-        if all(p.exists() for p in session_paths(meta["session_key"])) and not force:
+        if force:
+            # Per-driver parts are resampled against the race start, so rebuild them too.
+            for part in PARTS_DIR.glob(f"{meta['session_key']}_*"):
+                part.unlink()
+        elif all(p.exists() for p in session_paths(meta["session_key"])):
             log.info("[%d/%d] %s: already built", i, len(sessions), name)
             continue
         laps = all_laps[all_laps["session_key"] == meta["session_key"]]
