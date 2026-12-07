@@ -1,0 +1,16 @@
+# Keep the image small: only the app, the pipeline package and the committed outputs go in.
+.git
+.gitignore
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+.claude/
+
+# Raw OpenF1 cache and build intermediates (the app never reads them)
+data/cache/
+data/telemetry/
+data/replay/parts/
+
+Dockerfile
+.dockerignore
