@@ -457,31 +457,76 @@ def show_explorer(season_pick, race_pick, session_pick, driver_pick, y_feat, plo
                  [Input('analytics_view', 'value')])
 
 def show_analytics(value):
+    summary = backend.get_analytics_summary()
+    data_note = (f"Fitted on {summary['data']['laps']:,} clean dry-tyre laps from "
+                 f"{summary['data']['sessions']} Race and Sprint sessions "
+                 f"({min(summary['data']['seasons'])}-{max(summary['data']['seasons'])}). "
+                 f"Pace features are relative to the same session, so circuits are comparable.")
+    compound_order = {'label': ['SOFT', 'MEDIUM', 'HARD'], 'tires': ['SOFT', 'MEDIUM', 'HARD']}
+    compound_colors = {'SOFT': '#da291c', 'MEDIUM': '#ffd12e', 'HARD': '#9a9a9a'}
+
     if value == 'PCA':
         pca_df, var_ratio = backend.get_pca()
-        fig_scatter = px.scatter(pca_df, x='PC1', y='PC2', color='label', title='PCA: first two components')
+        fig_scatter = px.scatter(pca_df, x='PC1', y='PC2', color='label', opacity=0.5,
+                                 category_orders=compound_order, color_discrete_map=compound_colors,
+                                 title='PCA: first two components, colored by tire compound')
         var_df = pd.DataFrame({'component': [f'PC{i + 1}' for i in range(len(var_ratio))],
                             'cumulative explained variance': pd.Series(var_ratio).cumsum()})
         fig_line = px.line(var_df, x='component', y='cumulative explained variance', markers=True,
                        title='Cumulative explained variance')
-        return [dcc.Graph(figure=fig_scatter), dcc.Graph(figure=fig_line)]
+        loadings = pd.DataFrame(summary['pca']['loadings'])
+        return [html.P(data_note, className='text-muted'),
+                dcc.Graph(figure=fig_scatter), dcc.Graph(figure=fig_line),
+                html.H6('What the first two components are made of (loadings)'),
+                dbc.Table.from_dataframe(loadings, striped=True, bordered=True, hover=True, size='sm')]
 
     if value == 'LDA':
         lda_df = backend.get_lda()
-        return dcc.Graph(figure=px.scatter(lda_df, x='LD1', y='LD2', color='tires',
-                                           title='LDA: separation between tire compounds'))
+        lda_acc = summary['lda']['test_accuracy']
+        return [html.P(data_note + f' Points are from held-out sessions; LDA classifies them with '
+                       f'{lda_acc:.1%} accuracy.', className='text-muted'),
+                dcc.Graph(figure=px.scatter(lda_df, x='LD1', y='LD2', color='tires', opacity=0.5,
+                                            category_orders=compound_order,
+                                            color_discrete_map=compound_colors,
+                                            title='LDA: separation between tire compounds'))]
 
     if value == 'K Means':
         cluster_df = backend.get_clusters()
-        return dcc.Graph(figure=px.scatter(cluster_df, x='throttle_pct', y='braking_pct', color='cluster',
-                                           hover_data=['driver'], title='Driving style clusters'))
+        if cluster_df is None:
+            return dbc.Alert('Driving-style clusters need car telemetry. Build it with: '
+                             'python -m pipeline.build --telemetry Race --telemetry-seasons 2025, '
+                             'then python -m pipeline.analytics', color='secondary')
+        info = summary['clusters']
+        fig_km = px.scatter(cluster_df, x='throttle_pct', y='braking_pct', color='cluster',
+                            hover_data=['driver', 'team', 'event_name', 'corner_speed'],
+                            title='Driving style clusters (one point per driver per race)',
+                            labels={'throttle_pct': 'Full-throttle time vs field (percentage points)',
+                                    'braking_pct': 'Braking time vs field (percentage points)',
+                                    'corner_speed': 'Corner speed vs field (km/h)'})
+        fig_km.add_hline(y=0, line_dash='dot', line_color='gray')
+        fig_km.add_vline(x=0, line_dash='dot', line_color='gray')
+        return [html.P(f"K-means (k={info['k']}) on {info['n_points']} driver-race averages from "
+                       f"{', '.join(str(s) for s in info['seasons'])} race telemetry: share of the lap at "
+                       f"full throttle, share of the lap braking, and minimum corner speed, each "
+                       f"compared with the field average at the same race. Telemetry can't separate car from "
+                       f"driver, so styles also reflect car performance: faster cars carry more corner "
+                       f"speed.", className='text-muted'),
+                dcc.Graph(figure=fig_km)]
 
     clf_out = backend.get_classification()
     fig_cm = px.imshow(clf_out['confusion'], text_auto=True,
-                     labels={'x': 'Predicted', 'y': 'Actual'}, title='Confusion matrix')
-    fig_imp = px.bar(clf_out['importance'], x='importance', y='feature', orientation='h',
-                 title='Feature importance')
+                     labels={'x': 'Predicted', 'y': 'Actual'}, title='Confusion matrix (held-out sessions)')
+    fig_imp = px.bar(clf_out['importance'].sort_values('importance'), x='importance', y='feature',
+                     orientation='h', title='Feature importance (drop in balanced accuracy when shuffled)')
     return [html.H4(f"Tire compound classifier accuracy: {clf_out['accuracy']:.1%}"),
+            html.P(f"Random forest tested on {clf_out['n_test']:,} laps from {clf_out['n_test_sessions']} "
+                   f"sessions it never saw. Balanced accuracy {clf_out['balanced_accuracy']:.1%} "
+                   f"(chance is 33.3%); always guessing the most common compound scores "
+                   f"{clf_out['baseline_accuracy']:.1%} accuracy. A model using only strategy "
+                   f"(stint number, tyre age, race progress) reaches "
+                   f"{clf_out['strategy_only_balanced_accuracy']:.1%} balanced accuracy, so lap timing "
+                   f"adds little: compound pace differences are small next to fuel load and traffic.",
+                   className='text-muted'),
             dcc.Graph(figure=fig_cm),
             dcc.Graph(figure=fig_imp)]
 

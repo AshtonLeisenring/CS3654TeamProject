@@ -1,0 +1,181 @@
+{
+  "data": {
+    "laps": 85359,
+    "sessions": 113,
+    "seasons": [
+      2023,
+      2024,
+      2025,
+      2026
+    ],
+    "features": {
+      "tyre_age": "Tyre age (laps)",
+      "stint_number": "Stint number",
+      "race_progress": "Race progress (lap / total)",
+      "pct_off_session_best": "Lap time % off session best",
+      "s1_pct_off_best": "Sector 1 % off session best",
+      "s2_pct_off_best": "Sector 2 % off session best",
+      "s3_pct_off_best": "Sector 3 % off session best",
+      "speed_trap_vs_median": "Speed trap % vs session median"
+    },
+    "compound_counts": {
+      "HARD": 39066,
+      "MEDIUM": 33932,
+      "SOFT": 12361
+    }
+  },
+  "pca": {
+    "explained_variance_ratio": [
+      0.4228,
+      0.1737,
+      0.1295,
+      0.1233,
+      0.0682,
+      0.0574,
+      0.0217,
+      0.0034
+    ],
+    "loadings": [
+      {
+        "feature": "Tyre age (laps)",
+        "PC1": -0.135,
+        "PC2": 0.559
+      },
+      {
+        "feature": "Stint number",
+        "PC1": -0.223,
+        "PC2": 0.448
+      },
+      {
+        "feature": "Race progress (lap / total)",
+        "PC1": -0.383,
+        "PC2": 0.538
+      },
+      {
+        "feature": "Lap time % off session best",
+        "PC1": 0.51,
+        "PC2": 0.262
+      },
+      {
+        "feature": "Sector 1 % off session best",
+        "PC1": 0.408,
+        "PC2": 0.103
+      },
+      {
+        "feature": "Sector 2 % off session best",
+        "PC1": 0.427,
+        "PC2": 0.249
+      },
+      {
+        "feature": "Sector 3 % off session best",
+        "PC1": 0.418,
+        "PC2": 0.235
+      },
+      {
+        "feature": "Speed trap % vs session median",
+        "PC1": -0.037,
+        "PC2": -0.025
+      }
+    ],
+    "n_laps": 85359
+  },
+  "lda": {
+    "test_accuracy": 0.5904,
+    "explained_variance_ratio": [
+      0.824,
+      0.176
+    ]
+  },
+  "classifier": {
+    "accuracy": 0.6121,
+    "balanced_accuracy": 0.5414,
+    "baseline_accuracy": 0.5117,
+    "strategy_only_balanced_accuracy": 0.5223,
+    "labels": [
+      "SOFT",
+      "MEDIUM",
+      "HARD"
+    ],
+    "confusion": [
+      [
+        904,
+        750,
+        723
+      ],
+      [
+        1238,
+        4212,
+        2990
+      ],
+      [
+        1179,
+        1714,
+        8443
+      ]
+    ],
+    "importance": [
+      {
+        "feature": "Stint number",
+        "importance": 0.1291
+      },
+      {
+        "feature": "Race progress (lap / total)",
+        "importance": 0.077
+      },
+      {
+        "feature": "Tyre age (laps)",
+        "importance": 0.062
+      },
+      {
+        "feature": "Speed trap % vs session median",
+        "importance": 0.0079
+      },
+      {
+        "feature": "Sector 1 % off session best",
+        "importance": 0.0032
+      },
+      {
+        "feature": "Sector 2 % off session best",
+        "importance": 0.0015
+      },
+      {
+        "feature": "Lap time % off session best",
+        "importance": -0.0011
+      },
+      {
+        "feature": "Sector 3 % off session best",
+        "importance": -0.0022
+      }
+    ],
+    "n_train": 63206,
+    "n_test": 22153,
+    "n_test_sessions": 29
+  },
+  "clusters": {
+    "n_points": 458,
+    "k": 3,
+    "seasons": [
+      2025
+    ],
+    "centroids": [
+      {
+        "cluster": "Heavy braking",
+        "throttle_pct": -1.94,
+        "braking_pct": 1.95,
+        "corner_speed": -1.22
+      },
+      {
+        "cluster": "High corner speed",
+        "throttle_pct": 0.64,
+        "braking_pct": -1.02,
+        "corner_speed": 2.64
+      },
+      {
+        "cluster": "Slow corners",
+        "throttle_pct": 0.67,
+        "braking_pct": -0.32,
+        "corner_speed": -1.71
+      }
+    ]
+  }
+}

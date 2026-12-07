@@ -2,22 +2,20 @@
 # Adapter between the data pipeline (pipeline/) and the dashboard (main.py).
 # Function names and returned column names are the contract main.py relies on.
 #
-# Real data:   load_laps(), get_replay()
-# Still fake:  get_pca, get_lda, get_clusters, get_classification
+# load_laps            lap table (pipeline.build)
+# get_pca, get_lda, get_clusters, get_classification   (pipeline.analytics)
+# get_replay           race replay (pipeline.replay)
 #======================================
 import json
 from functools import lru_cache
 
-import numpy as np
 import pandas as pd
 
 from pipeline.data import load_laps as pipeline_laps, load_sessions as pipeline_sessions
+from pipeline.config import PROCESSED_DIR
 from pipeline.replay import session_paths as replay_paths
 
-np.random.seed(3654)
-
-driver_codes = ['VER', 'NOR', 'LEC', 'HAM', 'PIA']
-compounds = ['SOFT', 'MEDIUM', 'HARD']
+ANALYTICS_DIR = PROCESSED_DIR / 'analytics'
 
 
 #================================
@@ -72,67 +70,64 @@ def load_laps():
 
 
 #================================
+# Analytics: fitted offline by `python -m pipeline.analytics`, read from
+# data/processed/analytics/. Clean dry-tyre Race/Sprint laps, all seasons.
+# get_analytics_summary() has the details (data size, features, scores).
+#================================
+@lru_cache(maxsize=1)
+def get_analytics_summary():
+    return json.loads((ANALYTICS_DIR / 'summary.json').read_text())
+
+
+#================================
 # PCA results
 # Returns (DataFrame with PC1, PC2, label) and explained variance ratio list
 #================================
+@lru_cache(maxsize=1)
 def get_pca():
-    n_pts = 300
-    pca_out = pd.DataFrame({
-        'PC1': np.random.normal(0, 2, n_pts),
-        'PC2': np.random.normal(0, 1, n_pts),
-        'label': np.random.choice(compounds, n_pts),
-    })
-    ratio_list = [0.45, 0.22, 0.12, 0.08, 0.05]
+    pca_out = pd.read_parquet(ANALYTICS_DIR / 'pca.parquet')
+    ratio_list = get_analytics_summary()['pca']['explained_variance_ratio']
     return pca_out, ratio_list
 
 
 #================================
 # LDA results
-# Columns: LD1, LD2, tires
+# Columns: LD1, LD2, tires (held-out sessions)
 #================================
+@lru_cache(maxsize=1)
 def get_lda():
-    lda_rows = []
-    centers = {'SOFT': (-2, 0), 'MEDIUM': (0, 1.5), 'HARD': (2, 0)}
-    for compound_name, (cx, cy) in centers.items():
-        for _ in range(100):
-            lda_rows.append({'LD1': np.random.normal(cx, 0.8),
-                             'LD2': np.random.normal(cy, 0.8),
-                             'tires': compound_name})
-    return pd.DataFrame(lda_rows)
+    return pd.read_parquet(ANALYTICS_DIR / 'lda.parquet')
 
 
 #================================
-# K means driving style clusters
-# Columns: driver, throttle_pct, braking_pct, cluster
+# K means driving style clusters, one point per driver per race (2025 races)
+# Columns: driver, team, season, event_name, throttle_pct, braking_pct,
+#          corner_speed, cluster. The three style values are differences from the
+#          field average at the same race (percentage points, km/h).
+# Returns None when telemetry has not been built.
 #================================
+@lru_cache(maxsize=1)
 def get_clusters():
-    km_rows = []
-    for code in driver_codes:
-        for _ in range(40):
-            km_rows.append({
-                'driver': code,
-                'throttle_pct': round(np.random.uniform(55, 80), 1),
-                'braking_pct': round(np.random.uniform(10, 25), 1),
-                'cluster': np.random.choice(['Late brakers', 'Smooth', 'Aggressive']),
-            })
-    return pd.DataFrame(km_rows)
+    path = ANALYTICS_DIR / 'clusters.parquet'
+    return pd.read_parquet(path) if path.exists() else None
 
 
 #================================
-# Tire compound classifier results
+# Tire compound classifier results (random forest, whole sessions held out)
 # Returns dict with:
 #   accuracy: float
 #   confusion: DataFrame, rows = actual, columns = predicted
-#   importance: DataFrame with columns feature, importance
+#   importance: DataFrame with columns feature, importance (permutation, test set)
+#   plus balanced_accuracy, baseline_accuracy, strategy_only_balanced_accuracy,
+#   n_train, n_test, n_test_sessions
 #================================
+@lru_cache(maxsize=1)
 def get_classification():
-    cm_df = pd.DataFrame([[80, 12, 8], [10, 75, 15], [5, 14, 81]],
-                         index=compounds, columns=compounds)
-    imp_df = pd.DataFrame({
-        'feature': ['tire_life', 'speed', 'sector2', 'lap_time', 'track_temp', 'air_temp'],
-        'importance': [0.30, 0.22, 0.18, 0.14, 0.10, 0.06],
-    })
-    return {'accuracy': 0.787, 'confusion': cm_df, 'importance': imp_df}
+    clf_out = dict(get_analytics_summary()['classifier'])
+    labels = clf_out['labels']
+    clf_out['confusion'] = pd.DataFrame(clf_out['confusion'], index=labels, columns=labels)
+    clf_out['importance'] = pd.DataFrame(clf_out['importance'])
+    return clf_out
 
 
 #================================

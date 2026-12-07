@@ -25,6 +25,7 @@ The same environment runs the dashboard (`python main.py`).
 python -m pipeline.build                                # everything, laps only (~1 h first run)
 python -m pipeline.build --seasons 2025 --session-types Race Qualifying
 python -m pipeline.build --telemetry Race               # + per-lap car telemetry (slow, see below)
+python -m pipeline.build --telemetry Race --telemetry-seasons 2025  # telemetry for one season only
 ```
 
 * Raw responses are cached as gzip JSON in `data/cache/`. Re-runs only download
@@ -44,6 +45,31 @@ from pipeline.data import load_laps, load_sessions
 laps = load_laps()                 # every lap
 pace = load_laps(clean_only=True)  # representative laps only (is_clean)
 ```
+
+## Analytics
+
+The dashboard's Analytics tab (PCA, LDA, K-means, tyre-compound classifier) reads
+results fitted offline:
+
+```bash
+python -m pipeline.analytics     # ~20 s; run after pipeline.build
+```
+
+It writes `data/processed/analytics/`: `pca.parquet` and `lda.parquet` (plot samples),
+`clusters.parquet` (driving styles), and `summary.json` (explained variance, loadings,
+classifier scores, confusion matrix, permutation importance, data sizes).
+
+* **Data:** clean laps on dry compounds from Race and Sprint sessions, all seasons.
+* **Features:** tyre age, stint number, race progress, and lap / sector / speed-trap pace
+  relative to the same session. Weather is left out: it is constant within a session, so
+  a model uses it to memorise each race's tyre mix, and it lowered held-out accuracy.
+  Label-derived columns (`compound_hardness`, `tyre_stress`) are never features.
+* **Evaluation:** whole sessions are held out (25%), so laps from one stint never sit on
+  both sides of the split. The summary also records a strategy-only model (stint, tyre
+  age, race progress) and the majority-class baseline for comparison.
+* **K-means:** one point per driver per race, using race telemetry (`--telemetry Race`):
+  full-throttle share, braking share and corner speed, each minus the field average at
+  that race so circuits don't form their own clusters. Skipped when telemetry is absent.
 
 ## Race replay
 
@@ -107,7 +133,10 @@ nulled. Single-sample speed spikes, where acceleration exceeds 250 km/h/s into a
 sample and back out of it, are removed as sensor glitches. Gaps are filled by
 interpolating speed over time, integrating it to distance, then interpolating the
 other channels over distance. Laps missing more than 5% of their data are marked
-`tel_valid = False`.
+`tel_valid = False`, as are laps from a dead feed (all channels zero, top speed under
+100 km/h). A dead throttle channel (under 5% full throttle at over 250 km/h) blanks only
+`pct_full_throttle`. Requests cover only the span of each driver's laps, which keeps
+responses small (OpenF1 can refuse very large ones with HTTP 422, which is retried).
 
 ## Modules
 
@@ -121,6 +150,7 @@ other channels over distance. Laps missing more than 5% of their data are marked
 | `build.py` | CLI that runs the above and writes `data/processed/` |
 | `data.py` | cached loaders for the app |
 | `replay.py` | CLI: car positions, running order and track status for the race replay |
+| `analytics.py` | CLI: fits PCA, LDA, the compound classifier and driving-style K-means |
 
 Encoding and scaling (one-hot, target encoding, standard scaling) are not done
 here. They belong inside the modelling pipelines, fitted on training folds only,
