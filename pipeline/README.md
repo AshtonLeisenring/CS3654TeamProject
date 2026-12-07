@@ -52,12 +52,20 @@ The dashboard's Analytics tab (PCA, LDA, K-means, tyre-compound classifier) read
 results fitted offline:
 
 ```bash
-python -m pipeline.analytics     # ~20 s; run after pipeline.build
+python -m pipeline.analytics     # ~2 min; run after pipeline.build
 ```
 
 It writes `data/processed/analytics/`: `pca.parquet` and `lda.parquet` (plot samples),
-`clusters.parquet` (driving styles), and `summary.json` (explained variance, loadings,
-classifier scores, confusion matrix, permutation importance, data sizes).
+`clusters.parquet` (driving styles, with K-means and GMM labels), and `summary.json`:
+
+| Key | Contents |
+|---|---|
+| `pca`, `svd` | explained variance, loadings; singular values, condition number, rank-k error, weakest direction |
+| `lda`, `classifier` | LDA accuracy; random forest confusion matrix, permutation importance, baselines |
+| `comparison` | logistic regression, LDA, Naive Bayes, KNN, decision tree, random forest: grouped 5-fold CV and held-out balanced accuracy / ROC AUC, ROC curves (`roc_fpr` × `roc[model][class]`), KNN k and tree-depth tuning curves, logistic coefficients |
+| `regression` | lap % off session best on tyre / race-phase features: OLS table (classic and race-clustered SEs, VIF), overall F-test, condition number; OLS vs ridge / lasso / elastic net (CV-tuned) and the lasso path |
+| `tests` | per-stint degradation slope by compound: one-sample and Welch t-tests (Bonferroni), ANOVA F-test, variance-ratio F-test, Levene, Kruskal-Wallis |
+| `clusters` | K-means centroids, elbow / silhouette by k; GMM BIC by k, membership certainty, agreement with K-means |
 
 * **Data:** clean laps on dry compounds from Race and Sprint sessions, all seasons.
 * **Features:** tyre age, stint number, race progress, and lap / sector / speed-trap pace
