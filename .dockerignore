@@ -14,3 +14,6 @@ data/replay/parts/
 
 Dockerfile
 .dockerignore
+
+# Written report (not part of the app)
+report/
