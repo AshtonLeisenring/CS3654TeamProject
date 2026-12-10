@@ -9,3 +9,5 @@ data/telemetry/
 # clone; regenerate it with `python -m pipeline.build`.
 # Race replay: per-driver intermediates are rebuildable; data/replay/*.parquet|json are the outputs
 data/replay/parts/
+# report
+report/
