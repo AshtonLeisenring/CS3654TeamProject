@@ -9,6 +9,6 @@ data/telemetry/
 # clone; regenerate it with `python -m pipeline.build`.
 # Race replay: per-driver intermediates are rebuildable; data/replay/*.parquet|json are the outputs
 data/replay/parts/
-# report
-report/
--report/make_figures.py
+# report (Nakul's individual report; only the figure script is tracked)
+report/*
+!report/make_figures.py
