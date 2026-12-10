@@ -11,3 +11,4 @@ data/telemetry/
 data/replay/parts/
 # report
 report/
+-report/make_figures.py
